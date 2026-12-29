@@ -22,7 +22,6 @@ package eu.optique.r2rml.api.model.impl;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -665,7 +664,7 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 	 *            logical table
 	 * @return the created list of RefObjectMap objects
 	 * @throws InvalidR2RMLMappingException
-	 *             if refObjectMap has no parentTriplesMap
+	 *             if a parent reference or join condition is invalid
 	 */
 	private List<RefObjectMap> readRefObjectMaps(BlankNodeOrIRI pomNode, BlankNodeOrIRI tmNode)
 			throws InvalidR2RMLMappingException {
@@ -679,17 +678,20 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 
 			BlankNodeOrIRI objectNode = (BlankNodeOrIRI) objectMapNode;
 
-			// look for parentTriplesMap keyword
-            Iterator<RDFTerm> parentTriplesMap = graph.stream(objectNode, getRDF().createIRI(R2RMLVocabulary.PROP_PARENT_TRIPLES_MAP), null)
-                    .map(Triple::getObject)
-                    .collect(toSet())
-					.iterator();
-			if (!parentTriplesMap.hasNext()) {
+			Collection<RDFTerm> parents = readObjectsInMappingGraph(objectNode,
+					getRDF().createIRI(R2RMLVocabulary.PROP_PARENT_TRIPLES_MAP));
+			Collection<RDFTerm> joinConditions = readObjectsInMappingGraph(objectNode,
+					getRDF().createIRI(R2RMLVocabulary.PROP_JOIN_CONDITION));
+			if (parents.isEmpty() && joinConditions.isEmpty()) {
 				continue;
 			}
+			RDFTerm parentMap = parents.size() == 1 ? parents.iterator().next() : null;
+			if (!(parentMap instanceof BlankNodeOrIRI)) {
+				throw new InvalidR2RMLMappingException(
+						"Expected exactly one resource for rr:parentTriplesMap on " + objectNode);
+			}
 
-			// create refObjMap object
-			BlankNodeOrIRI parentNode = (BlankNodeOrIRI) parentTriplesMap.next();
+			BlankNodeOrIRI parentNode = (BlankNodeOrIRI) parentMap;
 			if (! triplesMaps.containsKey(parentNode)) {
 				throw new InvalidR2RMLMappingException(
 						"Invalid mapping: RefObjectMap in TripleMap " + tmNode + " refers to non-existent TripleMap: " + parentNode);
@@ -699,26 +701,23 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 			refObjectMap.setChildLogicalTable(readLogicalTable(tmNode));
 			refObjectMap.setParentLogicalTable(readLogicalTable(parentNode));
 
-			// look for join condition
-            Collection<RDFTerm> joinConditions = graph
-                    .stream(objectNode, getRDF().createIRI(R2RMLVocabulary.PROP_JOIN_CONDITION), null)
-                    .map(Triple::getObject)
-                    .collect(toSet());
 			for (RDFTerm value : joinConditions) {
+				if (!(value instanceof BlankNodeOrIRI)) {
+					throw new InvalidR2RMLMappingException("Expected a resource for rr:joinCondition on " + objectNode);
+				}
 				BlankNodeOrIRI joinCondition = (BlankNodeOrIRI) value;
-
-				// look for child declaration
-                String childColumn = ((Literal) readObjectInMappingGraph(joinCondition,
-                        getRDF().createIRI(R2RMLVocabulary.PROP_CHILD))).getLexicalForm();
-
-				// look for parent declaration
-                String parentColumn = ((Literal) readObjectInMappingGraph(joinCondition,
-                        getRDF().createIRI(R2RMLVocabulary.PROP_PARENT))).getLexicalForm();
-
-				// add join condition to refobjMap instance
-				if (childColumn != null && parentColumn != null)
-					refObjectMap.addJoinCondition(mfact.createJoinCondition(
-							childColumn, parentColumn));
+				RDFTerm child = readObjectInMappingGraph(joinCondition,
+						getRDF().createIRI(R2RMLVocabulary.PROP_CHILD));
+				RDFTerm parent = readObjectInMappingGraph(joinCondition,
+						getRDF().createIRI(R2RMLVocabulary.PROP_PARENT));
+				if (!(child instanceof Literal)) {
+					throw new InvalidR2RMLMappingException("Expected exactly one literal for rr:child on " + joinCondition);
+				}
+				if (!(parent instanceof Literal)) {
+					throw new InvalidR2RMLMappingException("Expected exactly one literal for rr:parent on " + joinCondition);
+				}
+				refObjectMap.addJoinCondition(mfact.createJoinCondition(
+						((Literal) child).getLexicalForm(), ((Literal) parent).getLexicalForm()));
 			}
 			refObjectMaps.add(refObjectMap);
 		}
