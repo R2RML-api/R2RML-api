@@ -267,7 +267,8 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 	 *            - the Resource node in which to look for graphMaps
 	 * @return the created list of GraphMap objects
 	 */
-	private List<GraphMap> readGraphMap(BlankNodeOrIRI node) {
+	private List<GraphMap> readGraphMap(BlankNodeOrIRI node)
+			throws InvalidR2RMLMappingException {
 		List<GraphMap> graphMapList = new ArrayList<GraphMap>();
 		// look for graph declaration
         Collection<RDFTerm> graphDecl = graph.stream(node, getRDF().createIRI(R2RMLVocabulary.PROP_GRAPH), null)
@@ -428,7 +429,8 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 	 *            - the Resource node in which to look for PredicateMaps
 	 * @return the created list of PredicateMap objects
 	 */
-	private List<PredicateMap> readPredicateMaps(BlankNodeOrIRI node) {
+	private List<PredicateMap> readPredicateMaps(BlankNodeOrIRI node)
+			throws InvalidR2RMLMappingException {
 		List<PredicateMap> predicateMaps = new ArrayList<PredicateMap>();
 		// look for predicate declaration -> constant
         Collection<RDFTerm> predicates = readObjectsInMappingGraph(node,
@@ -472,7 +474,8 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 	 *            - the Resource node in which to look for ObjectMap
 	 * @return the created list of ObjectMap object or null if it's refObjectMap
 	 */
-	private List<ObjectMap> readObjectMaps(BlankNodeOrIRI node) {
+	private List<ObjectMap> readObjectMaps(BlankNodeOrIRI node)
+			throws InvalidR2RMLMappingException {
 		List<ObjectMap> objectMaps = new ArrayList<ObjectMap>();
 		// look for predicate declaration -> constant
         Collection<RDFTerm> objects = readObjectsInMappingGraph(node,
@@ -540,31 +543,38 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 	 *            SubjectMap/PredicateMap/ObjectMap/GraphMap
 	 * @return the created TermMap object
 	 */
-	private TermMap readTermMap(BlankNodeOrIRI node, IRI type) {
+	private TermMap readTermMap(BlankNodeOrIRI node, IRI type)
+			throws InvalidR2RMLMappingException {
 
-		// look for template
-        RDFTerm resource = readObjectInMappingGraph(node, getRDF().createIRI(R2RMLVocabulary.PROP_TEMPLATE));
-		TermMap.TermMapType termMapType = TermMap.TermMapType.TEMPLATE_VALUED;
+		Collection<RDFTerm> templates = readObjectsInMappingGraph(node,
+				getRDF().createIRI(R2RMLVocabulary.PROP_TEMPLATE));
+		Collection<RDFTerm> columns = readObjectsInMappingGraph(node,
+				getRDF().createIRI(R2RMLVocabulary.PROP_COLUMN));
+		Collection<RDFTerm> constants = readObjectsInMappingGraph(node,
+				getRDF().createIRI(R2RMLVocabulary.PROP_CONSTANT));
+		if (templates.size() + columns.size() + constants.size() > 1) {
+			throw new InvalidR2RMLMappingException(
+					"Invalid term map " + node + ": expected one source, found rr:template=" + templates.size()
+							+ ", rr:column=" + columns.size() + ", rr:constant=" + constants.size());
+		}
 
-		// look for column
-		if (resource == null) {
-            resource = readObjectInMappingGraph(node, getRDF().createIRI(R2RMLVocabulary.PROP_COLUMN));
+		RDFTerm resource;
+		TermMap.TermMapType termMapType;
+		if (!templates.isEmpty()) {
+			resource = templates.iterator().next();
+			termMapType = TermMap.TermMapType.TEMPLATE_VALUED;
+		} else if (!columns.isEmpty()) {
+			resource = columns.iterator().next();
 			termMapType = TermMap.TermMapType.COLUMN_VALUED;
-		}
-
-		// look for constant
-		if (resource == null) {
-            resource = readObjectInMappingGraph(node, getRDF().createIRI(R2RMLVocabulary.PROP_CONSTANT));
+		} else if (!constants.isEmpty()) {
+			resource = constants.iterator().next();
 			termMapType = TermMap.TermMapType.CONSTANT_VALUED;
-		}
-
-		// look for RDF-star triple
-		if (resource == null) {
+		} else {
+			// RDF-star and referencing object maps can have no ordinary term source.
 			resource = readObjectInMappingGraph(node, getRDF().createIRI(R2RMLVocabulary.PROP_TERM_TYPE));
-			if ((resource instanceof IRI) && resource.toString().equals(RDFStarVocabulary.TERM_STAR_TRIPLE)) {
-				termMapType = TermMap.TermMapType.RDF_STAR_VALUED; }	// TODO: Change comparison
-			else {
-				resource = null; }
+			if (!(resource instanceof IRI) || !resource.toString().equals(RDFStarVocabulary.TERM_STAR_TRIPLE))
+				resource = null;
+			termMapType = TermMap.TermMapType.RDF_STAR_VALUED;
 		}
 
 		if (resource != null) {
@@ -637,7 +647,8 @@ public class R2RMLMappingCollectionImpl implements R2RMLMappingCollection {
 	 * @return the created TermMap object
 	 * @author Lukas Sundqvist
 	 */
-	private TermMap readEmbeddedTermMap(BlankNodeOrIRI node, String type) {
+	private TermMap readEmbeddedTermMap(BlankNodeOrIRI node, String type)
+			throws InvalidR2RMLMappingException {
 		RDFTerm resource;
 		switch (type){
 			case "subject":
